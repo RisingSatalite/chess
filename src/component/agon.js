@@ -1,0 +1,307 @@
+'use client';
+
+import { useState } from "react";
+
+const BOARD_RADIUS = 5;
+const DIRECTIONS = [
+	[1, 0],
+	[1, -1],
+	[0, -1],
+	[-1, 0],
+	[-1, 1],
+	[0, 1],
+];
+const THRONE_NEIGHBORS = DIRECTIONS.map(([q, r]) => `${q},${r}`);
+
+const getRing = (q, r) => Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
+const getKey = (q, r) => `${q},${r}`;
+const getDistance = (first, second) =>
+	Math.max(
+		Math.abs(first.q - second.q),
+		Math.abs(first.r - second.r),
+		Math.abs(first.q + first.r - second.q - second.r),
+	);
+
+const createBoardCoordinates = () => {
+	const cells = [];
+	for (let q = -BOARD_RADIUS; q <= BOARD_RADIUS; q += 1) {
+		for (let r = -BOARD_RADIUS; r <= BOARD_RADIUS; r += 1) {
+			if (getRing(q, r) <= BOARD_RADIUS) cells.push({ q, r });
+		}
+	}
+	return cells;
+};
+
+const outerRing = createBoardCoordinates()
+	.filter(({ q, r }) => getRing(q, r) === BOARD_RADIUS)
+	.sort((first, second) => {
+		const firstAngle = Math.atan2(1.5 * first.r, Math.sqrt(3) * (first.q + first.r / 2));
+		const secondAngle = Math.atan2(1.5 * second.r, Math.sqrt(3) * (second.q + second.r / 2));
+		return firstAngle - secondAngle;
+	});
+
+const getStartingArc = (angle) => {
+	const angles = outerRing.map(({ q, r }) => Math.atan2(1.5 * r, Math.sqrt(3) * (q + r / 2)));
+	let center = 0;
+	let smallestDifference = Infinity;
+	angles.forEach((current, index) => {
+		const difference = Math.abs(Math.atan2(Math.sin(current - angle), Math.cos(current - angle)));
+		if (difference < smallestDifference) {
+			center = index;
+			smallestDifference = difference;
+		}
+	});
+	return Array.from({ length: 7 }, (_, index) => outerRing[(center + index - 3 + outerRing.length) % outerRing.length]);
+};
+
+const createPieces = () => {
+	const startingPositions = [
+		{ color: "red", cells: getStartingArc(-Math.PI / 2) },
+		{ color: "blue", cells: getStartingArc(Math.PI / 2) },
+	];
+	return startingPositions.flatMap(({ color, cells }) =>
+		cells.map(({ q, r }, index) => ({
+			id: `${color}-${index}`,
+			color,
+			type: index === 3 ? "queen" : "guard",
+			q,
+			r,
+			home: { q, r },
+		})),
+	);
+};
+
+const getLegalDestinations = (piece, pieces) => {
+	const occupied = new Set(pieces.map(({ q, r }) => getKey(q, r)));
+	return DIRECTIONS
+		.map(([dq, dr]) => ({ q: piece.q + dq, r: piece.r + dr }))
+		.filter(({ q, r }) => getRing(q, r) <= getRing(piece.q, piece.r) && !occupied.has(getKey(q, r)));
+};
+
+const hasAnyMove = (color, pieces) =>
+	pieces.some((piece) => piece.color === color && getLegalDestinations(piece, pieces).length > 0);
+
+const returnToRim = (piece, pieces, origin) => {
+	const occupied = new Set(pieces.map(({ q, r }) => getKey(q, r)));
+	const available = outerRing.filter(({ q, r }) => !occupied.has(getKey(q, r)));
+	available.sort((first, second) => {
+		const byDistance = getDistance(first, origin) - getDistance(second, origin);
+		if (byDistance !== 0) return byDistance;
+		return getDistance(first, piece.home) - getDistance(second, piece.home);
+	});
+	return available[0] || origin;
+};
+
+const resetToRim = (piece, pieces, origin) => {
+	const updated = pieces.filter(({ id }) => id !== piece.id);
+	const destination = returnToRim(piece, updated, origin);
+	return [...updated, { ...piece, ...destination }];
+};
+
+const getPinceredGuards = (pieces, attacker) => {
+	const occupied = new Map(pieces.map((piece) => [getKey(piece.q, piece.r), piece]));
+	return pieces.filter((piece) => {
+		if (piece.type !== "guard" || piece.color === attacker.color) return false;
+		return DIRECTIONS.some(([dq, dr]) => {
+			const before = occupied.get(getKey(piece.q - dq, piece.r - dr));
+			const after = occupied.get(getKey(piece.q + dq, piece.r + dr));
+			return before?.color === attacker.color && after?.color === attacker.color;
+		});
+	});
+};
+
+const getWinner = (pieces) => {
+	for (const color of ["red", "blue"]) {
+		const queenAtThrone = pieces.some(
+			(piece) => piece.color === color && piece.type === "queen" && piece.q === 0 && piece.r === 0,
+		);
+		const throneIsGuarded = THRONE_NEIGHBORS.every((key) => {
+			const guard = pieces.find((piece) => getKey(piece.q, piece.r) === key);
+			return guard?.color === color && guard.type === "guard";
+		});
+		if (queenAtThrone && throneIsGuarded) return color;
+	}
+	return null;
+};
+
+const applyThroneTrap = (pieces) => {
+	let updated = pieces;
+	for (const color of ["red", "blue"]) {
+		const queenAtThrone = updated.some(
+			(piece) => piece.color === color && piece.type === "queen" && piece.q === 0 && piece.r === 0,
+		);
+		const guardsAroundThrone = THRONE_NEIGHBORS.map((key) =>
+			updated.find((piece) => getKey(piece.q, piece.r) === key),
+		);
+		if (!queenAtThrone && guardsAroundThrone.every((piece) => piece?.color === color && piece.type === "guard")) {
+			for (const guard of guardsAroundThrone) {
+				updated = resetToRim(guard, updated, guard);
+			}
+		}
+	}
+	return updated;
+};
+
+const describePiece = (piece) => `${piece.color === "red" ? "Red" : "Blue"} ${piece.type}`;
+
+export default function Agon() {
+	const [pieces, setPieces] = useState(createPieces);
+	const [turn, setTurn] = useState("red");
+	const [selectedId, setSelectedId] = useState(null);
+	const [winner, setWinner] = useState(null);
+	const [feedback, setFeedback] = useState("Red moves first");
+	const [history, setHistory] = useState([]);
+	const selectedPiece = pieces.find(({ id }) => id === selectedId);
+	const legalDestinations = selectedPiece ? getLegalDestinations(selectedPiece, pieces) : [];
+	const legalKeys = new Set(legalDestinations.map(({ q, r }) => getKey(q, r)));
+	const pieceAt = new Map(pieces.map((piece) => [getKey(piece.q, piece.r), piece]));
+
+	const startNewGame = () => {
+		setPieces(createPieces());
+		setTurn("red");
+		setSelectedId(null);
+		setWinner(null);
+		setFeedback("Red moves first");
+		setHistory([]);
+	};
+
+	const selectCell = (q, r) => {
+		if (winner) return;
+		const key = getKey(q, r);
+		if (legalKeys.has(key)) {
+			const movingPiece = selectedPiece;
+			let updated = pieces.map((piece) =>
+				piece.id === movingPiece.id ? { ...piece, q, r } : piece,
+			);
+			const pincered = getPinceredGuards(updated, movingPiece);
+			for (const guard of pincered) {
+				updated = resetToRim(guard, updated, guard);
+			}
+			updated = applyThroneTrap(updated);
+
+			const winningColor = getWinner(updated);
+			const moveNumber = history.length + 1;
+			const moveText = `${moveNumber}. ${describePiece(movingPiece)} to ${getRing(q, r) === 0 ? "the throne" : `ring ${getRing(q, r)}`}`;
+			const nextTurn = turn === "red" ? "blue" : "red";
+			setPieces(updated);
+			setTurn(nextTurn);
+			setSelectedId(null);
+			setWinner(winningColor);
+			setHistory((current) => [...current, moveText]);
+			setFeedback(
+				winningColor
+					? `${winningColor === "red" ? "Red" : "Blue"} wins: the queen holds the throne`
+					: pincered.length
+						? `${pincered.length} guard${pincered.length === 1 ? "" : "s"} sent back to the rim`
+						: `${nextTurn === "red" ? "Red" : "Blue"} to play`,
+			);
+			return;
+		}
+
+		const piece = pieceAt.get(key);
+		if (piece?.color === turn) {
+			setSelectedId(piece.id);
+			setFeedback(`${describePiece(piece)} selected`);
+		} else if (selectedId) {
+			setSelectedId(null);
+			setFeedback("Choose one of the highlighted neighboring cells");
+		}
+	};
+
+	const passTurn = () => {
+		if (winner || hasAnyMove(turn, pieces)) return;
+		const nextTurn = turn === "red" ? "blue" : "red";
+		setTurn(nextTurn);
+		setSelectedId(null);
+		setHistory((current) => [...current, `${current.length + 1}. ${turn === "red" ? "Red" : "Blue"} passes`]);
+		setFeedback(`${turn === "red" ? "Red" : "Blue"} has no legal move; ${nextTurn === "red" ? "Red" : "Blue"} to play`);
+	};
+
+	return (
+		<main className="xiangqi-shell agon-shell">
+			<header className="game-header">
+				<div>
+					<p className="eyebrow">Two-player strategy game · 1842</p>
+					<h1>Agon</h1>
+					<p className="subtitle">Escort your queen and guards to the throne.</p>
+				</div>
+				<button className="majorButton agon-new-game" onClick={startNewGame} type="button">New game</button>
+			</header>
+
+			<div className="game-layout">
+				<section className="board-panel agon-board-panel" aria-label="Agon board">
+					<div className={`turn-bar agon-turn-bar${winner ? " agon-turn-bar-won" : ""}`}>
+						<span className={`turn-marker ${winner ? winner : turn}`} />
+						<div>
+							<strong>{winner ? `${winner === "red" ? "Red" : "Blue"} wins` : `${turn === "red" ? "Red" : "Blue"} to play`}</strong>
+							<span className="feedback">{feedback}</span>
+						</div>
+						<span className="status">{winner ? "Game over" : "In play"}</span>
+					</div>
+
+					<div className="agon-board-frame">
+						<div className="agon-board" role="group" aria-label="91-cell hexagonal board">
+							{createBoardCoordinates().map(({ q, r }) => {
+								const ring = getRing(q, r);
+								const piece = pieceAt.get(getKey(q, r));
+								const isThrone = ring === 0;
+								const isSelected = piece?.id === selectedId;
+								const isLegal = legalKeys.has(getKey(q, r));
+								const label = `${piece ? `${describePiece(piece)} at` : isThrone ? "Throne" : "Empty cell at"} ring ${ring}, ${q}, ${r}${isSelected ? ", selected" : ""}${isLegal ? ", legal move" : ""}`;
+								return (
+									<button
+										key={getKey(q, r)}
+										aria-label={label}
+										aria-pressed={isSelected}
+										className={`agon-cell${isThrone ? " agon-throne" : ""}${isSelected ? " agon-selected" : ""}${isLegal ? " agon-legal-move" : ""}${piece ? ` agon-cell-${piece.color}` : ""}`}
+										onClick={() => selectCell(q, r)}
+										style={{
+											left: `${50 + (q + r / 2) * 8.2}%`,
+											top: `${50 + r * 8.2}%`,
+										}}
+										type="button"
+									>
+										{piece && (
+											<span className={`agon-piece agon-piece-${piece.color}${piece.type === "queen" ? " agon-piece-queen" : ""}`} aria-hidden="true">
+												{piece.type === "queen" ? "Q" : "G"}
+											</span>
+										)}
+										{isThrone && !piece && <span className="agon-throne-mark" aria-hidden="true">♛</span>}
+									</button>
+								);
+							})}
+						</div>
+					</div>
+					<div className="agon-board-legend" aria-label="Player colors">
+						<span><i className="agon-legend-dot red" />Red</span>
+						<span><i className="agon-legend-dot blue" />Blue</span>
+						<button className="go-action go-action-secondary" disabled={winner || hasAnyMove(turn, pieces)} onClick={passTurn} type="button">Pass (no legal move)</button>
+					</div>
+				</section>
+
+				<aside className="game-sidebar">
+					<section className="rules-panel">
+						<p className="eyebrow">How to play</p>
+						<h2>Race to the throne</h2>
+						<p>Move one piece per turn to an adjacent empty cell. Move sideways around the same ring or inward to the next ring; never move outward.</p>
+						<p>Flank an enemy guard between two of your pieces in a straight line to send it back to the rim. Surround the throne with your six guards before your queen arrives, and those guards are sent back instead.</p>
+						<p>Win by placing your queen on the throne with all six of your guards on the surrounding cells.</p>
+					</section>
+					<section className="history-panel">
+						<div className="history-heading">
+							<h2>Moves</h2>
+							<span>{history.length}</span>
+						</div>
+						{history.length === 0 ? (
+							<p className="empty-history">The first move is yours.</p>
+						) : (
+							<ol className="move-list agon-move-list">
+								{history.slice(-12).map((move, index) => <li key={`${move}-${index}`}>{move}</li>)}
+							</ol>
+						)}
+					</section>
+				</aside>
+			</div>
+		</main>
+	);
+}
