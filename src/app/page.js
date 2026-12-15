@@ -19,6 +19,9 @@ export default function Home() {
       <Link href="janggi">
         <button>Go to Janggi</button>
       </Link>
+      <Link href="agon">
+        <button>Go to Agon</button>
+      </Link>
     </div>
   );
 }
