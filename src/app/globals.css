@@ -176,6 +176,7 @@ h2 { font-size: 1.15rem; letter-spacing: -0.02em; margin-bottom: 8px; text-trans
 .agon-piece-red { background: radial-gradient(circle at 32% 25%, #e87560 0, #b94335 58%, #762b25 100%); }
 .agon-piece-blue { background: radial-gradient(circle at 32% 25%, #68b7b6 0, #287c85 58%, #174e57 100%); }
 .agon-piece-queen { outline: 2px solid #f4d36c; outline-offset: 1px; }
+.agon-piece-defeated { border-style: dashed; filter: grayscale(.7); opacity: .62; }
 .agon-board-legend { align-items: center; display: flex; flex-wrap: wrap; gap: 14px; justify-content: flex-start; margin-top: 14px; }
 .agon-board-legend > span { align-items: center; color: var(--muted); display: inline-flex; font-size: .75rem; gap: 7px; }
 .agon-legend-dot { border-radius: 50%; height: 11px; width: 11px; }

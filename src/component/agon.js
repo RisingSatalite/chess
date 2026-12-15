@@ -15,12 +15,6 @@ const THRONE_NEIGHBORS = DIRECTIONS.map(([q, r]) => `${q},${r}`);
 
 const getRing = (q, r) => Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
 const getKey = (q, r) => `${q},${r}`;
-const getDistance = (first, second) =>
-	Math.max(
-		Math.abs(first.q - second.q),
-		Math.abs(first.r - second.r),
-		Math.abs(first.q + first.r - second.q - second.r),
-	);
 
 const createBoardCoordinates = () => {
 	const cells = [];
@@ -32,7 +26,8 @@ const createBoardCoordinates = () => {
 	return cells;
 };
 
-const outerRing = createBoardCoordinates()
+const boardCoordinates = createBoardCoordinates();
+const outerRing = boardCoordinates
 	.filter(({ q, r }) => getRing(q, r) === BOARD_RADIUS)
 	.sort((first, second) => {
 		const firstAngle = Math.atan2(1.5 * first.r, Math.sqrt(3) * (first.q + first.r / 2));
@@ -67,7 +62,30 @@ const createPieces = () => {
 			q,
 			r,
 			home: { q, r },
+			defeated: false,
 		})),
+	);
+};
+
+const isPincerLocation = (q, r, color, pieces, movingPieceId) => {
+	const occupied = new Map(
+		pieces
+			.filter(({ id }) => id !== movingPieceId)
+			.map((piece) => [getKey(piece.q, piece.r), piece]),
+	);
+	return DIRECTIONS.some(([dq, dr]) => {
+		const before = occupied.get(getKey(q - dq, r - dr));
+		const after = occupied.get(getKey(q + dq, r + dr));
+		return Boolean(before && after && before.color !== color && after.color !== color);
+	});
+};
+
+const getAvailableCells = (piece, pieces) => {
+	const occupied = new Set(pieces.map(({ q, r }) => getKey(q, r)));
+	const destinations = piece.type === "guard" ? outerRing : boardCoordinates;
+	return destinations.filter(({ q, r }) =>
+		!occupied.has(getKey(q, r))
+		&& !isPincerLocation(q, r, piece.color, pieces, piece.id),
 	);
 };
 
@@ -75,33 +93,28 @@ const getLegalDestinations = (piece, pieces) => {
 	const occupied = new Set(pieces.map(({ q, r }) => getKey(q, r)));
 	return DIRECTIONS
 		.map(([dq, dr]) => ({ q: piece.q + dq, r: piece.r + dr }))
-		.filter(({ q, r }) => getRing(q, r) <= getRing(piece.q, piece.r) && !occupied.has(getKey(q, r)));
+		.filter(({ q, r }) =>
+			getRing(q, r) <= getRing(piece.q, piece.r)
+			&& !occupied.has(getKey(q, r))
+			&& (piece.type !== "guard" || getRing(q, r) !== 0)
+			&& !isPincerLocation(q, r, piece.color, pieces, piece.id),
+		);
 };
 
-const hasAnyMove = (color, pieces) =>
-	pieces.some((piece) => piece.color === color && getLegalDestinations(piece, pieces).length > 0);
-
-const returnToRim = (piece, pieces, origin) => {
-	const occupied = new Set(pieces.map(({ q, r }) => getKey(q, r)));
-	const available = outerRing.filter(({ q, r }) => !occupied.has(getKey(q, r)));
-	available.sort((first, second) => {
-		const byDistance = getDistance(first, origin) - getDistance(second, origin);
-		if (byDistance !== 0) return byDistance;
-		return getDistance(first, piece.home) - getDistance(second, piece.home);
-	});
-	return available[0] || origin;
-};
-
-const resetToRim = (piece, pieces, origin) => {
-	const updated = pieces.filter(({ id }) => id !== piece.id);
-	const destination = returnToRim(piece, updated, origin);
-	return [...updated, { ...piece, ...destination }];
+const hasAnyMove = (color, pieces) => {
+	const defeatedPieces = pieces.filter((piece) => piece.color === color && piece.defeated);
+	if (defeatedPieces.length > 0) {
+		return defeatedPieces.some((piece) => getAvailableCells(piece, pieces).length > 0);
+	}
+	return pieces.some(
+		(piece) => piece.color === color && getLegalDestinations(piece, pieces).length > 0,
+	);
 };
 
 const getPinceredGuards = (pieces, attacker) => {
 	const occupied = new Map(pieces.map((piece) => [getKey(piece.q, piece.r), piece]));
 	return pieces.filter((piece) => {
-		if (piece.type !== "guard" || piece.color === attacker.color) return false;
+		if (piece.defeated || piece.type !== "guard" || piece.color === attacker.color) return false;
 		return DIRECTIONS.some(([dq, dr]) => {
 			const before = occupied.get(getKey(piece.q - dq, piece.r - dr));
 			const after = occupied.get(getKey(piece.q + dq, piece.r + dr));
@@ -113,11 +126,11 @@ const getPinceredGuards = (pieces, attacker) => {
 const getWinner = (pieces) => {
 	for (const color of ["red", "blue"]) {
 		const queenAtThrone = pieces.some(
-			(piece) => piece.color === color && piece.type === "queen" && piece.q === 0 && piece.r === 0,
+			(piece) => piece.color === color && !piece.defeated && piece.type === "queen" && piece.q === 0 && piece.r === 0,
 		);
 		const throneIsGuarded = THRONE_NEIGHBORS.every((key) => {
 			const guard = pieces.find((piece) => getKey(piece.q, piece.r) === key);
-			return guard?.color === color && guard.type === "guard";
+			return guard?.color === color && !guard.defeated && guard.type === "guard";
 		});
 		if (queenAtThrone && throneIsGuarded) return color;
 	}
@@ -126,20 +139,24 @@ const getWinner = (pieces) => {
 
 const applyThroneTrap = (pieces) => {
 	let updated = pieces;
+	let trappedCount = 0;
 	for (const color of ["red", "blue"]) {
 		const queenAtThrone = updated.some(
-			(piece) => piece.color === color && piece.type === "queen" && piece.q === 0 && piece.r === 0,
+			(piece) => piece.color === color && !piece.defeated && piece.type === "queen" && piece.q === 0 && piece.r === 0,
 		);
 		const guardsAroundThrone = THRONE_NEIGHBORS.map((key) =>
 			updated.find((piece) => getKey(piece.q, piece.r) === key),
 		);
-		if (!queenAtThrone && guardsAroundThrone.every((piece) => piece?.color === color && piece.type === "guard")) {
-			for (const guard of guardsAroundThrone) {
-				updated = resetToRim(guard, updated, guard);
-			}
+		if (!queenAtThrone && guardsAroundThrone.every((piece) =>
+			piece?.color === color && !piece.defeated && piece.type === "guard")) {
+			const trappedIds = new Set(guardsAroundThrone.map(({ id }) => id));
+			updated = updated.map((piece) =>
+				trappedIds.has(piece.id) ? { ...piece, defeated: true } : piece,
+			);
+			trappedCount += trappedIds.size;
 		}
 	}
-	return updated;
+	return { pieces: updated, trappedCount };
 };
 
 const describePiece = (piece) => `${piece.color === "red" ? "Red" : "Blue"} ${piece.type}`;
@@ -152,7 +169,14 @@ export default function Agon() {
 	const [feedback, setFeedback] = useState("Red moves first");
 	const [history, setHistory] = useState([]);
 	const selectedPiece = pieces.find(({ id }) => id === selectedId);
-	const legalDestinations = selectedPiece ? getLegalDestinations(selectedPiece, pieces) : [];
+	const defeatedPieces = pieces.filter((piece) => piece.color === turn && piece.defeated);
+	const legalDestinations = selectedPiece
+		? selectedPiece.defeated
+			? getAvailableCells(selectedPiece, pieces)
+			: defeatedPieces.length > 0
+				? []
+				: getLegalDestinations(selectedPiece, pieces)
+		: [];
 	const legalKeys = new Set(legalDestinations.map(({ q, r }) => getKey(q, r)));
 	const pieceAt = new Map(pieces.map((piece) => [getKey(piece.q, piece.r), piece]));
 
@@ -171,17 +195,20 @@ export default function Agon() {
 		if (legalKeys.has(key)) {
 			const movingPiece = selectedPiece;
 			let updated = pieces.map((piece) =>
-				piece.id === movingPiece.id ? { ...piece, q, r } : piece,
+				piece.id === movingPiece.id ? { ...piece, q, r, defeated: false } : piece,
 			);
 			const pincered = getPinceredGuards(updated, movingPiece);
-			for (const guard of pincered) {
-				updated = resetToRim(guard, updated, guard);
-			}
-			updated = applyThroneTrap(updated);
+			const pinceredIds = new Set(pincered.map(({ id }) => id));
+			updated = updated.map((piece) =>
+				pinceredIds.has(piece.id) ? { ...piece, defeated: true } : piece,
+			);
+			const trapResult = applyThroneTrap(updated);
+			updated = trapResult.pieces;
+			const defeatedCount = pincered.length + trapResult.trappedCount;
 
 			const winningColor = getWinner(updated);
 			const moveNumber = history.length + 1;
-			const moveText = `${moveNumber}. ${describePiece(movingPiece)} to ${getRing(q, r) === 0 ? "the throne" : `ring ${getRing(q, r)}`}`;
+			const moveText = `${moveNumber}. ${describePiece(movingPiece)} ${movingPiece.defeated ? "recovered to" : "to"} ${getRing(q, r) === 0 ? "the throne" : `ring ${getRing(q, r)}`}`;
 			const nextTurn = turn === "red" ? "blue" : "red";
 			setPieces(updated);
 			setTurn(nextTurn);
@@ -191,20 +218,23 @@ export default function Agon() {
 			setFeedback(
 				winningColor
 					? `${winningColor === "red" ? "Red" : "Blue"} wins: the queen holds the throne`
-					: pincered.length
-						? `${pincered.length} guard${pincered.length === 1 ? "" : "s"} sent back to the rim`
-						: `${nextTurn === "red" ? "Red" : "Blue"} to play`,
+					: `${movingPiece.defeated ? `${describePiece(movingPiece)} recovered; ` : ""}${defeatedCount ? `${defeatedCount} guard${defeatedCount === 1 ? "" : "s"} defeated; ` : ""}${nextTurn === "red" ? "Red" : "Blue"} to play`,
 			);
 			return;
 		}
 
 		const piece = pieceAt.get(key);
 		if (piece?.color === turn) {
-			setSelectedId(piece.id);
-			setFeedback(`${describePiece(piece)} selected`);
+			if (defeatedPieces.length > 0 && !piece.defeated) {
+				setSelectedId(null);
+				setFeedback("Recover a defeated piece before making another move");
+			} else {
+				setSelectedId(piece.id);
+				setFeedback(piece.defeated ? `${describePiece(piece)} must be recovered` : `${describePiece(piece)} selected`);
+			}
 		} else if (selectedId) {
 			setSelectedId(null);
-			setFeedback("Choose one of the highlighted neighboring cells");
+			setFeedback("Choose one of the highlighted cells");
 		}
 	};
 
@@ -241,13 +271,13 @@ export default function Agon() {
 
 					<div className="agon-board-frame">
 						<div className="agon-board" role="group" aria-label="91-cell hexagonal board">
-							{createBoardCoordinates().map(({ q, r }) => {
+							{boardCoordinates.map(({ q, r }) => {
 								const ring = getRing(q, r);
 								const piece = pieceAt.get(getKey(q, r));
 								const isThrone = ring === 0;
 								const isSelected = piece?.id === selectedId;
 								const isLegal = legalKeys.has(getKey(q, r));
-								const label = `${piece ? `${describePiece(piece)} at` : isThrone ? "Throne" : "Empty cell at"} ring ${ring}, ${q}, ${r}${isSelected ? ", selected" : ""}${isLegal ? ", legal move" : ""}`;
+								const label = `${piece ? `${piece.defeated ? "Defeated " : ""}${describePiece(piece)} at` : isThrone ? "Throne" : "Empty cell at"} ring ${ring}, ${q}, ${r}${isSelected ? ", selected" : ""}${isLegal ? piece?.defeated ? ", legal recovery" : ", legal move" : ""}`;
 								return (
 									<button
 										key={getKey(q, r)}
@@ -262,8 +292,8 @@ export default function Agon() {
 										type="button"
 									>
 										{piece && (
-											<span className={`agon-piece agon-piece-${piece.color}${piece.type === "queen" ? " agon-piece-queen" : ""}`} aria-hidden="true">
-												{piece.type === "queen" ? "Q" : "G"}
+											<span className={`agon-piece agon-piece-${piece.color}${piece.type === "queen" ? " agon-piece-queen" : ""}${piece.defeated ? " agon-piece-defeated" : ""}`} aria-hidden="true">
+												{piece.defeated ? "!" : piece.type === "queen" ? "Q" : "G"}
 											</span>
 										)}
 										{isThrone && !piece && <span className="agon-throne-mark" aria-hidden="true">♛</span>}
@@ -283,8 +313,10 @@ export default function Agon() {
 					<section className="rules-panel">
 						<p className="eyebrow">How to play</p>
 						<h2>Race to the throne</h2>
-						<p>Move one piece per turn to an adjacent empty cell. Move sideways around the same ring or inward to the next ring; never move outward.</p>
-						<p>Flank an enemy guard between two of your pieces in a straight line to send it back to the rim. Surround the throne with your six guards before your queen arrives, and those guards are sent back instead.</p>
+						<p>Move one piece per turn to an adjacent empty cell. Move sideways around the same ring or inward to the next ring; never move outward. Guards cannot enter the throne; only queens can.</p>
+						<p>Flank an enemy guard between two of your pieces in a straight line to defeat it. No piece may move into a cell where two opposing pieces already flank it. Queens cannot be defeated.</p>
+						<p>A defeated piece stays on its cell. On your turn, recover one before making a regular move: guards return to an empty rim cell, while a queen can return to any empty cell. If you have more defeated pieces, recovery remains mandatory on your next turn.</p>
+						<p>Surround the throne with your six guards before your queen arrives, and those guards are defeated in place.</p>
 						<p>Win by placing your queen on the throne with all six of your guards on the surrounding cells.</p>
 					</section>
 					<section className="history-panel">
