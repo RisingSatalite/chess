@@ -143,10 +143,10 @@ const hasAnyMove = (color, pieces) => {
 	);
 };
 
-const getPinceredGuards = (pieces, attacker) => {
+const getPinceredPieces = (pieces, attacker) => {
 	const occupied = new Map(pieces.map((piece) => [getKey(piece.q, piece.r), piece]));
 	return pieces.filter((piece) => {
-		if (piece.defeated || piece.type !== "guard" || piece.color === attacker.color) return false;
+		if (piece.defeated || piece.color === attacker.color) return false;
 		return DIRECTIONS.some(([dq, dr]) => {
 			const before = occupied.get(getKey(piece.q - dq, piece.r - dr));
 			const after = occupied.get(getKey(piece.q + dq, piece.r + dr));
@@ -229,7 +229,7 @@ export default function Agon() {
 			let updated = pieces.map((piece) =>
 				piece.id === movingPiece.id ? { ...piece, q, r, defeated: false } : piece,
 			);
-			const pincered = getPinceredGuards(updated, movingPiece);
+			const pincered = getPinceredPieces(updated, movingPiece);
 			const pinceredIds = new Set(pincered.map(({ id }) => id));
 			updated = updated.map((piece) =>
 				pinceredIds.has(piece.id) ? { ...piece, defeated: true } : piece,
@@ -250,7 +250,7 @@ export default function Agon() {
 			setFeedback(
 				winningColor
 					? `${winningColor === "red" ? "Red" : "Blue"} wins: the queen holds the throne`
-					: `${movingPiece.defeated ? `${describePiece(movingPiece)} recovered; ` : ""}${defeatedCount ? `${defeatedCount} guard${defeatedCount === 1 ? "" : "s"} defeated; ` : ""}${nextTurn === "red" ? "Red" : "Blue"} to play`,
+					: `${movingPiece.defeated ? `${describePiece(movingPiece)} recovered; ` : ""}${defeatedCount ? `${defeatedCount} piece${defeatedCount === 1 ? "" : "s"} defeated; ` : ""}${nextTurn === "red" ? "Red" : "Blue"} to play`,
 			);
 			return;
 		}
@@ -345,7 +345,7 @@ export default function Agon() {
 						<p className="eyebrow">How to play</p>
 						<h2>Race to the throne</h2>
 						<p>Move one piece per turn to an adjacent empty cell. Move sideways around the same ring or inward to the next ring; never move outward. Guards cannot enter the throne; only queens can.</p>
-						<p>Flank an enemy guard between two of your pieces in a straight line to defeat it. No piece may move into a cell where two opposing pieces already flank it. Queens cannot be defeated.</p>
+						<p>Flank an enemy piece between two of your pieces in a straight line to defeat it. No piece may move into a cell where two opposing pieces already flank it.</p>
 						<p>A defeated piece stays on its cell. On your turn, recover one before making a regular move: guards return to an empty rim cell, while a queen can return to any empty cell. If you have more defeated pieces, recovery remains mandatory on your next turn.</p>
 						<p>Surround the throne with your six guards before your queen arrives, and those guards are defeated in place.</p>
 						<p>Win by placing your queen on the throne with all six of your guards on the surrounding cells.</p>
