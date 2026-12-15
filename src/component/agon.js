@@ -35,36 +35,68 @@ const outerRing = boardCoordinates
 		return firstAngle - secondAngle;
 	});
 
-const getStartingArc = (angle) => {
-	const angles = outerRing.map(({ q, r }) => Math.atan2(1.5 * r, Math.sqrt(3) * (q + r / 2)));
-	let center = 0;
+const getCornerIndex = (angle) => {
+	// Hex corners lie at maximum distance from the center: q^2 + q*r + r^2 === BOARD_RADIUS^2
+	const cornerDistanceSq = BOARD_RADIUS * BOARD_RADIUS;
+	let bestIndex = 0;
 	let smallestDifference = Infinity;
-	angles.forEach((current, index) => {
+
+	outerRing.forEach(({ q, r }, index) => {
+		const isCorner = q * q + q * r + r * r === cornerDistanceSq;
+		if (!isCorner) return;
+
+		const current = Math.atan2(1.5 * r, Math.sqrt(3) * (q + r / 2));
 		const difference = Math.abs(Math.atan2(Math.sin(current - angle), Math.cos(current - angle)));
 		if (difference < smallestDifference) {
-			center = index;
+			bestIndex = index;
 			smallestDifference = difference;
 		}
 	});
-	return Array.from({ length: 7 }, (_, index) => outerRing[(center + index - 3 + outerRing.length) % outerRing.length]);
+
+	return bestIndex;
 };
 
+const wrapIndex = (index) => ((index % outerRing.length) + outerRing.length) % outerRing.length;
+
 const createPieces = () => {
-	const startingPositions = [
-		{ color: "red", cells: getStartingArc(-Math.PI / 2) },
-		{ color: "blue", cells: getStartingArc(Math.PI / 2) },
+	// Opposite corners on pointy-top hexes sit at -PI / 3 (top-right) and 2 * PI / 3 (bottom-left)
+	const redQueenIndex = getCornerIndex(-Math.PI / 3);
+	const blueQueenIndex = getCornerIndex((2 * Math.PI) / 3);
+
+	const players = [
+		{ color: "red", opponent: "blue", queenIndex: redQueenIndex },
+		{ color: "blue", opponent: "red", queenIndex: blueQueenIndex },
 	];
-	return startingPositions.flatMap(({ color, cells }) =>
-		cells.map(({ q, r }, index) => ({
-			id: `${color}-${index}`,
-			color,
-			type: index === 3 ? "queen" : "guard",
-			q,
-			r,
-			home: { q, r },
-			defeated: false,
-		})),
-	);
+
+	return players.flatMap(({ color, opponent, queenIndex }) => {
+		// Offsets from the queen's corner along the outer ring:
+		// 0: queen
+		// +/-2: enemy guard (2 squares away on both sides)
+		// +/-4: allied guard (2 squares farther on both sides)
+		// +/-6: enemy guard (2 squares farther on both sides)
+		const placements = [
+			{ offset: 0, owner: color, type: "queen" },
+			{ offset: -2, owner: opponent, type: "guard" },
+			{ offset: 2, owner: opponent, type: "guard" },
+			{ offset: -4, owner: color, type: "guard" },
+			{ offset: 4, owner: color, type: "guard" },
+			{ offset: -6, owner: opponent, type: "guard" },
+			{ offset: 6, owner: opponent, type: "guard" },
+		];
+
+		return placements.map(({ offset, owner, type }, index) => {
+			const { q, r } = outerRing[wrapIndex(queenIndex + offset)];
+			return {
+				id: `${owner}-from-${color}-${index}`,
+				color: owner,
+				type,
+				q,
+				r,
+				home: { q, r },
+				defeated: false,
+			};
+		});
+	});
 };
 
 const isPincerLocation = (q, r, color, pieces, movingPieceId) => {
@@ -253,7 +285,6 @@ export default function Agon() {
 				<div>
 					<p className="eyebrow">Two-player strategy game · 1842</p>
 					<h1>Agon</h1>
-					<p className="subtitle">Escort your queen and guards to the throne.</p>
 				</div>
 				<button className="majorButton agon-new-game" onClick={startNewGame} type="button">New game</button>
 			</header>
